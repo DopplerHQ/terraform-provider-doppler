@@ -335,7 +335,7 @@ func (client APIClient) GetSecret(ctx context.Context, project string, config st
 	}
 	var result Secret
 	if err := json.Unmarshal(response.Body, &result); err != nil {
-		return nil, &APIError{Err: err, Message: "Unable to parse secret", Response: response}
+		return nil, &APIError{Err: err, Message: "Unable to parse secret"}
 	}
 	if result.Value.Raw == nil &&
 		result.Value.Computed == nil &&

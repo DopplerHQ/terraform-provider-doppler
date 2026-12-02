@@ -7,7 +7,7 @@ description: |-
 
 # doppler_secrets (Ephemeral Resource)
 
-Read a map of secret names to computed values from a Doppler config. Use the map in ephemeral contexts, such as provider configurations. If you only need one secret, see the [`doppler_secret` ephemeral resource](secret.md).
+Read a map of secret names to computed values from a Doppler config. Use the map in ephemeral contexts, such as provider configurations.
 
 Requires Terraform 1.10 or later.
 
