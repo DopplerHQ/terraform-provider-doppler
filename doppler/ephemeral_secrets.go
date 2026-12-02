@@ -8,7 +8,6 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-go/tfprotov5"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
-	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 )
 
 const ephemeralSecrets = "doppler_secrets"
@@ -23,36 +22,6 @@ var ephemeralSecretsSchema = &tfprotov5.Schema{Block: &tfprotov5.SchemaBlock{
 		{Name: "map", Type: secretMapType, Computed: true, Sensitive: true, Description: "A map from secret names to their computed values, with Doppler references resolved."},
 	},
 }}
-
-// The SDK serves managed resources, data sources and provider configuration.
-// This adapter implements the ephemeral RPCs using the same authenticated client.
-type providerServer struct {
-	tfprotov5.ProviderServer
-	sdk *schema.Provider
-}
-
-func NewProviderServer() tfprotov5.ProviderServer {
-	sdk := Provider()
-	return &providerServer{ProviderServer: sdk.GRPCProvider(), sdk: sdk}
-}
-
-func (s *providerServer) GetMetadata(ctx context.Context, req *tfprotov5.GetMetadataRequest) (*tfprotov5.GetMetadataResponse, error) {
-	resp, err := s.ProviderServer.GetMetadata(ctx, req)
-	if err == nil {
-		resp.EphemeralResources = append(resp.EphemeralResources,
-			tfprotov5.EphemeralResourceMetadata{TypeName: ephemeralSecrets},
-		)
-	}
-	return resp, err
-}
-
-func (s *providerServer) GetProviderSchema(ctx context.Context, req *tfprotov5.GetProviderSchemaRequest) (*tfprotov5.GetProviderSchemaResponse, error) {
-	resp, err := s.ProviderServer.GetProviderSchema(ctx, req)
-	if err == nil {
-		resp.EphemeralResourceSchemas[ephemeralSecrets] = ephemeralSecretsSchema
-	}
-	return resp, err
-}
 
 func decodeSecretsLookup(config *tfprotov5.DynamicValue) (map[string]tftypes.Value, []*tfprotov5.Diagnostic) {
 	if config == nil {
