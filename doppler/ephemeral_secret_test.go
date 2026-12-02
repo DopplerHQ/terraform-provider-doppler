@@ -6,12 +6,61 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-go/tfprotov5"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 )
+
+func TestValidateEphemeralSecretLookup(t *testing.T) {
+	for _, tc := range []struct {
+		name, resource, readOnly string
+		inputs                   map[string]any
+	}{
+		{
+			name: "configured value", resource: ephemeralSecret, readOnly: "value",
+			inputs: map[string]any{"project": "example", "config": "dev", "name": "SECRET", "value": "synthetic-configured-value"},
+		},
+		{
+			name: "configured empty map", resource: ephemeralSecrets, readOnly: "map",
+			inputs: map[string]any{"map": map[string]tftypes.Value{}},
+		},
+		{
+			name: "configured unknown map", resource: ephemeralSecrets, readOnly: "map",
+			inputs: map[string]any{"map": tftypes.UnknownValue},
+		},
+		{
+			name: "unknown lookup input", resource: ephemeralSecret,
+			inputs: map[string]any{"project": "example", "config": "dev", "name": tftypes.UnknownValue},
+		},
+		{name: "omitted scope uses config token", resource: ephemeralSecrets},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := NewProviderServer()
+			config := protocolConfig(t, ephemeralSchemas[tc.resource], tc.inputs)
+			resp, err := provider.ValidateEphemeralResourceConfig(t.Context(), &tfprotov5.ValidateEphemeralResourceConfigRequest{
+				TypeName: tc.resource, Config: &config,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.readOnly == "" {
+				if len(resp.Diagnostics) != 0 {
+					t.Fatal("expected validation to pass")
+				}
+				return
+			}
+			expectedPath := tftypes.NewAttributePath().WithAttributeName(tc.readOnly)
+			if len(resp.Diagnostics) != 1 || resp.Diagnostics[0].Severity != tfprotov5.DiagnosticSeverityError ||
+				resp.Diagnostics[0].Summary != "Cannot configure a read-only attribute" ||
+				!expectedPath.Equal(resp.Diagnostics[0].Attribute) {
+				t.Fatal("expected an error pointing to the read-only attribute")
+			}
+		})
+	}
+}
 
 func TestOpenEphemeralSecret(t *testing.T) {
 	const dummy = "synthetic-secret-value"
@@ -41,7 +90,7 @@ func TestOpenEphemeralSecret(t *testing.T) {
 
 			ctx := t.Context()
 			provider, secretSchema := configureEphemeralProvider(t, ctx, server.URL, ephemeralSecret)
-			config := protocolConfig(t, secretSchema, map[string]string{"project": "example", "config": "dev", "name": "SECRET"})
+			config := protocolConfig(t, secretSchema, map[string]any{"project": "example", "config": "dev", "name": "SECRET"})
 			opened, err := provider.OpenEphemeralResource(ctx, &tfprotov5.OpenEphemeralResourceRequest{TypeName: ephemeralSecret, Config: &config})
 			if err != nil {
 				t.Fatal(err)
@@ -77,18 +126,26 @@ func TestOpenEphemeralSecret(t *testing.T) {
 func TestOpenEphemeralSecrets(t *testing.T) {
 	const dummy = "synthetic-secret-value"
 	for _, tc := range []struct {
-		name, query, body string
-		status            int
-		inputs, want      map[string]string
+		name, query, body, wantDetail string
+		status                        int
+		inputs                        map[string]any
+		want                          map[string]string
 	}{
 		{
 			name: "explicit scope", query: "config=dev&project=example", status: http.StatusOK,
-			inputs: map[string]string{"project": "example", "config": "dev"},
+			inputs: map[string]any{"project": "example", "config": "dev"},
 			body:   `{"CLIENT_ID":"demo-id","CLIENT_SECRET":"synthetic-secret-value","EMPTY":""}`,
 			want:   map[string]string{"CLIENT_ID": "demo-id", "CLIENT_SECRET": dummy, "EMPTY": ""},
 		},
 		{name: "config token defaults and empty map", body: `{}`, status: http.StatusOK, want: map[string]string{}},
-		{name: "API error hides response", body: `{"messages":["synthetic-secret-value"]}`, status: http.StatusForbidden},
+		{
+			name: "API error hides response", body: `{"messages":["synthetic-secret-value"]}`, status: http.StatusForbidden,
+			wantDetail: "Doppler returned HTTP 403. Check that the configured identity can read the requested secrets.",
+		},
+		{
+			name: "invalid success response", body: `["synthetic-secret-value"]`, status: http.StatusOK,
+			wantDetail: "Doppler returned HTTP 200. The Doppler API response could not be read or decoded.",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -112,10 +169,9 @@ func TestOpenEphemeralSecrets(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if tc.status != http.StatusOK {
-				if opened.Result != nil || len(opened.Diagnostics) != 1 || !strings.Contains(opened.Diagnostics[0].Detail, "HTTP 403") ||
-					strings.Contains(opened.Diagnostics[0].Detail, dummy) {
-					t.Fatal("expected a sanitized error diagnostic and no result")
+			if tc.wantDetail != "" {
+				if opened.Result != nil || len(opened.Diagnostics) != 1 || opened.Diagnostics[0].Detail != tc.wantDetail {
+					t.Fatal("expected an error describing the failure without response contents")
 				}
 				return
 			}
@@ -149,6 +205,14 @@ func TestOpenEphemeralSecrets(t *testing.T) {
 	}
 }
 
+func TestReadSecretDiagnosticOmitsTransportURL(t *testing.T) {
+	err := &APIError{Err: &url.Error{Op: "Get", URL: "https://user:synthetic-secret-value@example.test", Err: fmt.Errorf("connection refused")}}
+	diagnostics := readSecretDiagnostic(err)
+	if len(diagnostics) != 1 || diagnostics[0].Detail != "Unable to contact the Doppler API. Check connectivity and the configured API host." {
+		t.Fatal("expected a connection error without the request URL")
+	}
+}
+
 func configureEphemeralProvider(t *testing.T, ctx context.Context, host, resourceName string) (tfprotov5.ProviderServer, *tfprotov5.Schema) {
 	t.Helper()
 	for _, env := range []string{"DOPPLER_OIDC_IDENTITY", "DOPPLER_OIDC_TOKEN", "DOPPLER_OIDC_TOKEN_FILE"} {
@@ -159,7 +223,7 @@ func configureEphemeralProvider(t *testing.T, ctx context.Context, host, resourc
 	if err != nil {
 		t.Fatal(err)
 	}
-	config := protocolConfig(t, schema.Provider, map[string]string{"host": host, "doppler_token": "test-token"})
+	config := protocolConfig(t, schema.Provider, map[string]any{"host": host, "doppler_token": "test-token"})
 	configured, err := provider.ConfigureProvider(ctx, &tfprotov5.ConfigureProviderRequest{Config: &config})
 	if err != nil || len(configured.Diagnostics) != 0 {
 		t.Fatalf("configure provider: %v, %+v", err, configured)
@@ -171,7 +235,7 @@ func configureEphemeralProvider(t *testing.T, ctx context.Context, host, resourc
 	return provider, secretSchema
 }
 
-func protocolConfig(t *testing.T, schema *tfprotov5.Schema, values map[string]string) tfprotov5.DynamicValue {
+func protocolConfig(t *testing.T, schema *tfprotov5.Schema, values map[string]any) tfprotov5.DynamicValue {
 	t.Helper()
 	typ := schema.ValueType().(tftypes.Object)
 	fields := make(map[string]tftypes.Value, len(typ.AttributeTypes))

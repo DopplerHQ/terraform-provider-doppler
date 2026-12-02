@@ -315,7 +315,7 @@ func (client APIClient) GetComputedSecrets(ctx context.Context, project string, 
 	}
 	result, err := ParseComputedSecrets(response.Body)
 	if err != nil {
-		return nil, &APIError{Err: err, Message: "Unable to parse secrets"}
+		return nil, &APIError{Err: err, Message: "Unable to parse secrets", Response: response}
 	}
 	return result, nil
 }
@@ -335,7 +335,7 @@ func (client APIClient) GetSecret(ctx context.Context, project string, config st
 	}
 	var result Secret
 	if err := json.Unmarshal(response.Body, &result); err != nil {
-		return nil, &APIError{Err: err, Message: "Unable to parse secret"}
+		return nil, &APIError{Err: err, Message: "Unable to parse secret", Response: response}
 	}
 	if result.Value.Raw == nil &&
 		result.Value.Computed == nil &&
