@@ -11,13 +11,15 @@ import (
 // This adapter implements the ephemeral RPCs using the same authenticated client.
 type providerServer struct {
 	tfprotov5.ProviderServer
-	sdk *schema.Provider
+	grpc *schema.GRPCProviderServer
+	sdk  *schema.Provider
 }
 
 // NewProviderServer creates the protocol v5 server used by the provider plugin.
 func NewProviderServer() tfprotov5.ProviderServer {
 	sdk := Provider()
-	return &providerServer{ProviderServer: sdk.GRPCProvider(), sdk: sdk}
+	grpc := schema.NewGRPCProviderServer(sdk)
+	return &providerServer{ProviderServer: grpc, grpc: grpc, sdk: sdk}
 }
 
 func (s *providerServer) GetMetadata(ctx context.Context, req *tfprotov5.GetMetadataRequest) (*tfprotov5.GetMetadataResponse, error) {

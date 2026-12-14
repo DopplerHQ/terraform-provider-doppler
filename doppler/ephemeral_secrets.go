@@ -78,7 +78,8 @@ func (s *providerServer) OpenEphemeralResource(ctx context.Context, req *tfproto
 		resp.Diagnostics = secretDiagnostic("Doppler client unavailable", "Configure the provider before reading a secret.")
 		return resp, nil
 	}
-	secrets, err := client.GetComputedSecrets(ctx, project, config)
+	// The SDK cancels this context when Terraform stops the provider.
+	secrets, err := client.GetComputedSecrets(s.grpc.StopContext(ctx), project, config)
 	if err != nil {
 		resp.Diagnostics = readSecretDiagnostic(err)
 		return resp, nil

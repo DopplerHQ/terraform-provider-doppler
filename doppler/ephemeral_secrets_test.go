@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-go/tfprotov5"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
@@ -134,6 +135,51 @@ func TestOpenEphemeralSecrets(t *testing.T) {
 				t.Fatal("unexpected bulk secret result")
 			}
 		})
+	}
+}
+
+func TestOpenEphemeralSecretsStopsWithProvider(t *testing.T) {
+	requested := make(chan struct{})
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(requested)
+		// Hold the request until the client gives up or the test ends.
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer server.Close()
+	defer close(release)
+
+	ctx := t.Context()
+	provider, secretSchema := configureEphemeralProvider(t, ctx, server.URL)
+	config := protocolConfig(t, secretSchema, nil)
+	done := make(chan *tfprotov5.OpenEphemeralResourceResponse, 1)
+	go func() {
+		opened, err := provider.OpenEphemeralResource(ctx, &tfprotov5.OpenEphemeralResourceRequest{TypeName: ephemeralSecrets, Config: &config})
+		if err != nil {
+			t.Error(err)
+		}
+		done <- opened
+	}()
+
+	select {
+	case <-requested:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the secret lookup did not reach the API")
+	}
+	if _, err := provider.StopProvider(ctx, &tfprotov5.StopProviderRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case opened := <-done:
+		if opened == nil || opened.Result != nil || len(opened.Diagnostics) != 1 ||
+			opened.Diagnostics[0].Detail != "The request to Doppler was canceled." {
+			t.Fatal("expected a canceled lookup with no result")
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the secret lookup did not stop with the provider")
 	}
 }
 
