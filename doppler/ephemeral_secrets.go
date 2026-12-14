@@ -17,8 +17,8 @@ var secretMapType = tftypes.Map{ElementType: tftypes.String}
 var ephemeralSecretsSchema = &tfprotov5.Schema{Block: &tfprotov5.SchemaBlock{
 	Description: "Reads the computed secrets in a Doppler config without saving their values in plan or state.",
 	Attributes: []*tfprotov5.SchemaAttribute{
-		{Name: "project", Type: tftypes.String, Optional: true, Description: "The Doppler project slug. Required for personal tokens."},
-		{Name: "config", Type: tftypes.String, Optional: true, Description: "The Doppler config slug. Required for personal tokens."},
+		{Name: "project", Type: tftypes.String, Optional: true, Description: "The Doppler project slug. Required for personal and service account tokens."},
+		{Name: "config", Type: tftypes.String, Optional: true, Description: "The Doppler config slug. Required for personal and service account tokens."},
 		{Name: "map", Type: secretMapType, Computed: true, Sensitive: true, Description: "A map from secret names to their computed values, with Doppler references resolved."},
 	},
 }}

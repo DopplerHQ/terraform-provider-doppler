@@ -9,6 +9,8 @@ description: |-
 
 Read a map of secret names to computed values from a Doppler config. Use the map in ephemeral contexts, such as provider configurations.
 
+With a service token, the resource reads the token's config, so you can leave out `project` and `config`. With a personal token or a service account token, set both.
+
 Requires Terraform 1.10 or later.
 
 ## Example Usage
@@ -47,8 +49,8 @@ provider "kubernetes" {
 
 ### Optional
 
-- `config` (String) The Doppler config slug. Required for personal tokens.
-- `project` (String) The Doppler project slug. Required for personal tokens.
+- `config` (String) The Doppler config slug. Required for personal and service account tokens.
+- `project` (String) The Doppler project slug. Required for personal and service account tokens.
 
 ### Read-Only
 
