@@ -35,8 +35,10 @@ type APIError struct {
 	Err     error
 	Message string
 	// RetryAfter is set when the API asked for the request to be retried.
-	RetryAfter     *time.Duration
-	Response       *APIResponse
+	RetryAfter *time.Duration
+	Response   *APIResponse
+	// StatusCode is the HTTP status when Response is not kept, for example because the body holds secrets.
+	StatusCode     int
 	requestWritten bool
 }
 
@@ -68,7 +70,7 @@ func (e *APIError) Error() string {
 
 func (e *APIError) statusCode() int {
 	if e.Response == nil || e.Response.HTTPResponse == nil {
-		return 0
+		return e.StatusCode
 	}
 	return e.Response.HTTPResponse.StatusCode
 }
@@ -315,7 +317,12 @@ func (client APIClient) GetComputedSecrets(ctx context.Context, project string, 
 	}
 	result, err := ParseComputedSecrets(response.Body)
 	if err != nil {
-		return nil, &APIError{Err: err, Message: "Unable to parse secrets"}
+		// Keep only the status. The body holds the secrets.
+		apiError := &APIError{Err: err, Message: "Unable to parse secrets"}
+		if response.HTTPResponse != nil {
+			apiError.StatusCode = response.HTTPResponse.StatusCode
+		}
+		return nil, apiError
 	}
 	return result, nil
 }

@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -475,5 +476,30 @@ func TestTransientRetryDelay(t *testing.T) {
 				t.Fatalf("attempt %d: delay = %v, want within [%v, %v)", attempt, delay, want.min, want.max)
 			}
 		}
+	}
+}
+
+func TestGetComputedSecrets_ParseErrorKeepsOnlyStatusCode(t *testing.T) {
+	const fakeValue = "fake-secret-value-for-test"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"PASSWORD":%q,"PORT":8080}`, fakeValue)
+	}))
+	defer server.Close()
+
+	client := APIClient{Host: server.URL, APIKey: "test", VerifyTLS: true}
+	_, err := client.GetComputedSecrets(context.Background(), "project", "config")
+	var apiError *APIError
+	if !errors.As(err, &apiError) {
+		t.Fatalf("err = %v, want an *APIError", err)
+	}
+	if apiError.Response != nil {
+		t.Fatal("Response is set, want nil so the error holds no secrets")
+	}
+	if got := apiError.statusCode(); got != http.StatusOK {
+		t.Fatalf("statusCode() = %d, want %d", got, http.StatusOK)
+	}
+	if strings.Contains(apiError.Error(), fakeValue) {
+		t.Fatalf("Error() = %q, want no secret value", apiError.Error())
 	}
 }
